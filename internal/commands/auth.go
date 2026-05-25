@@ -113,7 +113,8 @@ func NewAuthCommand(authWrapper wrappers.AuthWrapper, telemetryWrapper wrappers.
 		},
 		RunE: validLogin(telemetryWrapper),
 	}
-	authCmd.AddCommand(createClientCmd, validLoginCmd)
+	loginCmd := newAuthLoginCommand()
+	authCmd.AddCommand(createClientCmd, validLoginCmd, loginCmd)
 	return authCmd
 }
 
