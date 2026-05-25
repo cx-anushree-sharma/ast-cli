@@ -161,7 +161,7 @@ func discoverOIDC(ctx context.Context, realmURL string) (*oidcDiscovery, error) 
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := GetClient(15)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -209,7 +209,7 @@ func exchangeCodeForToken(ctx context.Context, tokenEndpoint, clientID, code, ve
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := GetClient(30)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
