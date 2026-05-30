@@ -225,3 +225,58 @@ func TestLoginWithPKCE_HappyPath(t *testing.T) {
 		t.Errorf("got refresh_token %q, want fake-refresh", tokens.RefreshToken)
 	}
 }
+
+func TestRevokeRefreshToken_HappyPath(t *testing.T) {
+	var gotForm url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/protocol/openid-connect/revoke" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = r.ParseForm()
+		gotForm = r.Form
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	err := RevokeRefreshToken(context.Background(), srv.URL, "ast-app", "the-rt")
+	if err != nil {
+		t.Fatalf("RevokeRefreshToken returned error: %v", err)
+	}
+	if gotForm.Get("client_id") != "ast-app" {
+		t.Errorf("client_id form field: got %q, want ast-app", gotForm.Get("client_id"))
+	}
+	if gotForm.Get("token") != "the-rt" {
+		t.Errorf("token form field: got %q, want the-rt", gotForm.Get("token"))
+	}
+	if gotForm.Get("token_type_hint") != "refresh_token" {
+		t.Errorf("token_type_hint form field: got %q, want refresh_token", gotForm.Get("token_type_hint"))
+	}
+}
+
+func TestRevokeRefreshToken_AlreadyInvalidIsIdempotent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"invalid_grant","error_description":"Refresh token expired"}`, http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	err := RevokeRefreshToken(context.Background(), srv.URL, "ast-app", "expired-rt")
+	if err != nil {
+		t.Errorf("400 response should be treated as already-logged-out (nil error), got: %v", err)
+	}
+}
+
+func TestRevokeRefreshToken_ServerErrorIsSurfaced(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	err := RevokeRefreshToken(context.Background(), srv.URL, "ast-app", "the-rt")
+	if err == nil {
+		t.Fatal("expected error on 500 response, got nil")
+	}
+	if !strings.Contains(err.Error(), "500") {
+		t.Errorf("error should mention status code 500: %q", err.Error())
+	}
+}

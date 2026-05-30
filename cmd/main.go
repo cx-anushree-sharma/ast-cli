@@ -29,6 +29,12 @@ func main() {
 	bindKeysToEnvAndDefault()
 	err = configuration.LoadConfiguration()
 	exitIfError(err)
+	// Resolve the CLI's authentication credential from whichever session mode
+	// is currently active (per the active-mode metadata file). Falls back to
+	// viper's natural env > yaml precedence when no session mode is active —
+	// preserving backward compatibility for users who haven't run the new
+	// session-aware login flow.
+	wrappers.LoadActiveCredential()
 	scans := viper.GetString(params.ScansPathKey)
 	groups := viper.GetString(params.GroupsPathKey)
 	logs := viper.GetString(params.LogsPathKey)

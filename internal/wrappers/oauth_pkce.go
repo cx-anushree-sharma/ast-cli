@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -130,14 +131,18 @@ func LoginWithPKCE(ctx context.Context, opts PKCELoginOptions) (*PKCETokenRespon
 		_ = server.Shutdown(shutdownCtx)
 	}()
 
-	fmt.Printf("Opening browser to: %s\n", authURL)
-	fmt.Println("If the browser does not open, copy and paste the URL above.")
+	// Diagnostic messages go to stderr so session mode's eval-able stdout
+	// (the env-var assignment line emitted by the caller after this returns)
+	// is not polluted. In default mode the diagnostics are still visible in
+	// the terminal since stderr renders to the console.
+	fmt.Fprintf(os.Stderr, "Opening browser to: %s\n", authURL)
+	fmt.Fprintln(os.Stderr, "If the browser does not open, copy and paste the URL above.")
 	if opts.OpenBrowser {
 		if err := openBrowser(authURL); err != nil {
 			logger.PrintIfVerbose("Failed to open browser automatically: " + err.Error())
 		}
 	}
-	fmt.Println("Waiting for authentication...")
+	fmt.Fprintln(os.Stderr, "Waiting for authentication...")
 
 	var code string
 	select {
@@ -229,6 +234,47 @@ func exchangeCodeForToken(ctx context.Context, tokenEndpoint, clientID, code, ve
 		return nil, errors.New("token response did not include a refresh_token — verify that the Keycloak client grants the 'offline_access' scope")
 	}
 	return &tr, nil
+}
+
+// RevokeRefreshToken invalidates the given refresh token at the Keycloak realm
+// via the OAuth 2.0 Token Revocation endpoint (RFC 7009). This is deliberately
+// the /revoke endpoint and NOT /logout: /logout is RP-initiated logout that
+// ends the entire SSO session and would invalidate every token in that
+// session — including tokens we want to keep alive in other CLI session modes.
+// /revoke targets a single token, leaving sibling tokens in the same session
+// untouched, which is what strict storage independence between --session
+// modes requires.
+//
+// Idempotent: a 400 response (token already invalid) is treated as success
+// so callers can use this as best-effort cleanup during auto-revoke and
+// explicit logout.
+func RevokeRefreshToken(ctx context.Context, realmURL, clientID, refreshToken string) error {
+	endpoint := strings.TrimRight(realmURL, "/") + "/protocol/openid-connect/revoke"
+	form := url.Values{}
+	form.Set("client_id", clientID)
+	form.Set("token", refreshToken)
+	form.Set("token_type_hint", "refresh_token")
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := GetClient(15).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		return nil
+	}
+	body, _ := io.ReadAll(resp.Body)
+	return errors.Errorf("revoke request failed with status %d: %s", resp.StatusCode, string(body))
 }
 
 func newPKCE() (verifier, challenge string, err error) {
